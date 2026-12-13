@@ -1,3 +1,4 @@
+import { MeshoptDecoder } from "meshoptimizer/meshopt_decoder.module.js";
 import * as THREE from "three";
 import type { GLTFLoader, GLTFParser } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { getSettings, onSettings } from "../gameplay/settings";
@@ -170,6 +171,7 @@ class AnisoExt {
 
 /** Registers the DDS-first texture hook on a loader that will load `<base>visual.glb` (base ends with '/'). */
 export function registerCompressedTextures(loader: GLTFLoader, base: string): void {
+  loader.setMeshoptDecoder(MeshoptDecoder);
   loader.register((parser) => new AnisoExt(parser));
   if (!supported) return;
   loader.register((parser) => new DdsTextureExt(parser, base));
@@ -181,6 +183,7 @@ export function registerCompressedTextures(loader: GLTFLoader, base: string): vo
  * checked at load time, so module-level loaders created before the renderer are fine.
  */
 export function registerModelCompressedTextures(loader: GLTFLoader): GLTFLoader {
+  loader.setMeshoptDecoder(MeshoptDecoder);
   loader.register((parser) => new DdsTextureExt(parser, null));
   loader.register((parser) => new AnisoExt(parser));
   loader.register((parser) => new DetailMapsExt(parser));
@@ -189,7 +192,7 @@ export function registerModelCompressedTextures(loader: GLTFLoader): GLTFLoader 
 
 // ---- Phong N/S/R/E maps (chara / weapon, Gráficos tab) -------------------------------------------------------
 // The exporter keeps them out of the glTF textures (material.extras pbNormal / pbSpec / pbRef (reflect mask) / pbEmissive = uri next to the GLB), so GLTFLoader never
-// downloads them. This hook only resolves the uris to absolute urls; pbLighting fetches them when the option is on.
+// Resolves Normal and Emissive texture uris; pbLighting fetches them when needed.
 
 class DetailMapsExt {
   readonly name = "PB_detail_maps";
@@ -207,8 +210,6 @@ class DetailMapsExt {
         if (!u || seen.has(m)) continue;
         seen.add(m);
         if (typeof u.pbNormal === "string") u.pbNormalUrl = base + u.pbNormal;
-        if (typeof u.pbSpec === "string") u.pbSpecUrl = base + u.pbSpec;
-        if (typeof u.pbRef === "string") u.pbRefUrl = base + u.pbRef;
         if (typeof u.pbEmissive === "string") u.pbEmissiveUrl = base + u.pbEmissive;
       }
     });

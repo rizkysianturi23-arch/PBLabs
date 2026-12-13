@@ -71,7 +71,7 @@ export class RtcHost {
     this.used.add(o.sid);
     // one link per slot: a new attempt of the same slot replaces the old one
     for (const g of [...this.guests.values()]) if (g.slot === o.slot) this.drop(g.sid, "replaced by a new attempt");
-    const pc = new this.PC(this.ice);
+    const pc = new this.PC({ ...this.ice, iceServers: o.ice });
     const g: Guest = { sid: o.sid, slot: o.slot, pc, state: null, rel: null, peer: null, remoteSet: false, pending: [] };
     this.guests.set(o.sid, g);
     pc.onicecandidate = (e) => { if (e.candidate) this.sig.candidate(o.sid, e.candidate.toJSON()); };

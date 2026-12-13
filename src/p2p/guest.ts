@@ -30,11 +30,12 @@ export class RtcGuestTransport implements MatchTransport {
   /** Offers through `sig`, resolves once both channels are open (the host has bound the link to `slot`). */
   static connect(sig: GuestSignaling, ice: RTCConfiguration, opts: GuestOptions = {}): Promise<RtcGuestTransport> {
     const PC = opts.RTCPeerConnection ?? globalThis.RTCPeerConnection;
-    const t = new RtcGuestTransport(new PC(ice));
     const sid = newSid();
-    const pending: RTCIceCandidateInit[] = [];
-    let remoteSet = false;
-    return new Promise((resolve, reject) => {
+    return sig.prepareIce(sid).then((freshIce) => {
+      const t = new RtcGuestTransport(new PC({ ...ice, iceServers: freshIce }));
+      const pending: RTCIceCandidateInit[] = [];
+      let remoteSet = false;
+      return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { t.fail(`no WebRTC link to the host within ${opts.timeoutMs ?? 20000} ms`); reject(new Error("p2p: WebRTC link timeout (NAT without TURN?)")); }, opts.timeoutMs ?? 20000);
       const maybeOpen = () => {
         if (t.open || t.done || t.state.readyState !== "open" || t.rel.readyState !== "open") return;
@@ -86,6 +87,7 @@ export class RtcGuestTransport implements MatchTransport {
         .then((o) => t.pc.setLocalDescription(o))
         .then(() => sig.offer(sid, t.pc.localDescription!.sdp))
         .catch((e: unknown) => { clearTimeout(timer); reject(e); });
+    });
     });
   }
 

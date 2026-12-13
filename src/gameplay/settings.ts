@@ -12,6 +12,12 @@ export type RenderScale = (typeof RENDER_SCALES)[number];
 export const LOBBY_UIS = ["cross"] as const;
 export type LobbyUi = (typeof LOBBY_UIS)[number];
 
+export const GRAPHICS_PROFILES = ["battery", "low", "medium", "high", "ultra"] as const;
+export type GraphicsProfile = (typeof GRAPHICS_PROFILES)[number];
+
+export const FPS_PROFILES = ["battery", "balanced", "smooth", "high", "ultra", "unlimited"] as const;
+export type FpsProfile = (typeof FPS_PROFILES)[number];
+
 export interface GameSettings {
   /** the exe's option value, 0.10..1.20 (default 0.5); rad per mouse count = sensitivity * 0.005 */
   sensitivity: number;
@@ -53,14 +59,8 @@ export interface GameSettings {
   /** Gráficos tab [RECRIADO], all live, all off = the plain Phong_D look: */
   /** Normal Mapping: chara / weapon normal map (Phong_DN*) */
   normalMap: boolean;
-  /** Specular: chara / weapon specular map (Phong_*S*) */
-  specularMap: boolean;
-  /** Reflexo: cubemap reflection x reflect mask (Phong_*RM*) + emissive map (Phong_*E*) */
-  reflection: boolean;
   /** Rim Light (DX11 ini [DX11] RimLight) */
   rimLight: boolean;
-  /** Image Based Light (DX11 ini [DX11] IBL): diffuse + specular from the map cubemap */
-  ibl: boolean;
   /** Filtro anisotrópico (Tri-Linear): 16x anisotropy on every texture */
   anisotropic: boolean;
   /** Gráficos > "Efeitos de física" (STR_POPUP_PHYSICS_EFFECT; exe env PhysXEnable / Option opCapacityPhysX): the death ragdoll
@@ -69,6 +69,8 @@ export interface GameSettings {
   /** Interface > "Interface do lobby" [RECRIADO]: 2017 = the Kaybo 2017 lobby, cross = the Point Blank Cross i3Gui one
    *  (lobby/screensCross). Default cross (user choice 2026-10-12). Read once by boot.ts, so it applies on the next load; ?lobby= in the URL wins over it */
   lobbyUi: LobbyUi;
+  graphicsProfile: GraphicsProfile;
+  fpsProfile: FpsProfile;
 }
 
 /** NOT ORIGINAL (the D3D9 client has no DPR): 70 = 0.7 x cap, 100 = min(dpr, cap) (default), native = dpr, 150 / 200 = dpr x 1.5 / 2 (supersampling).
@@ -84,7 +86,7 @@ export const pixelRatioFor = (s: Pick<GameSettings, "renderScale">, dpr: number,
 export const DEFAULT_SETTINGS: GameSettings = {
   sensitivity: MOUSE_SENS_DEFAULT, invertMouse: false, sfxVolume: 100, brightness: 50, fov: PB_FPS_CAMERA.fov, aimSensitivity: 50, showBlood: true,
   bgmVolume: 60, bgmOn: true, sfxOn: true, uiVolume: 100, uiOn: true, radioMessage: true, textEffect: true, lowTextures: false, renderScale: "100", dynamicRes: true, antialias: true,
-  normalMap: true, specularMap: true, reflection: true, rimLight: false, ibl: true, anisotropic: true, ragdoll: false, lobbyUi: "cross", // new players: every Gráficos effect on except Rim Light and the ragdoll (user choice: the ragdoll lagged, 2026-10-12)
+  normalMap: true, rimLight: false, anisotropic: true, ragdoll: false, lobbyUi: "cross", graphicsProfile: "medium", fpsProfile: "smooth", // new players: every Gráficos effect on except Rim Light and the ragdoll (user choice: the ragdoll lagged, 2026-10-12)
 };
 const KEY = "pb.settings";
 
@@ -113,8 +115,11 @@ function load(): GameSettings {
     const saved = JSON.parse(raw) as Partial<GameSettings> & { sensVer?: number; detailMaps?: boolean; lowRes?: boolean; highRes?: boolean; bloom?: boolean; fxaa?: boolean };
     migrateSensitivity(saved);
     // the old single "Gráficos detalhados" switch = every detail effect on (dropped on the next save)
-    if (saved.detailMaps) Object.assign(saved, { normalMap: true, specularMap: true, reflection: true, rimLight: true, ibl: true, anisotropic: true });
+    if (saved.detailMaps) Object.assign(saved, { normalMap: true, rimLight: true, anisotropic: true });
     delete saved.detailMaps;
+    delete (saved as any).specularMap;
+    delete (saved as any).reflection;
+    delete (saved as any).ibl;
     // the old lowRes / highRes pair = the single scale
     saved.renderScale ??= saved.lowRes ? "70" : saved.highRes ? "native" : "100";
     delete saved.lowRes; delete saved.highRes;
@@ -127,6 +132,8 @@ function load(): GameSettings {
     delete (saved as { physicsEffects?: boolean }).physicsEffects; // renamed to ragdoll (default off): an old "on" from the first build does not carry over
     if (!RENDER_SCALES.includes(saved.renderScale)) saved.renderScale = "100";
     if (saved.lobbyUi !== undefined && !LOBBY_UIS.includes(saved.lobbyUi)) delete saved.lobbyUi;
+    if (saved.graphicsProfile !== undefined && !GRAPHICS_PROFILES.includes(saved.graphicsProfile)) delete saved.graphicsProfile;
+    if (saved.fpsProfile !== undefined && !FPS_PROFILES.includes(saved.fpsProfile)) delete saved.fpsProfile;
     const s = { ...DEFAULT_SETTINGS, ...saved };
     s.sensitivity = sensOk(s.sensitivity);
     return s;

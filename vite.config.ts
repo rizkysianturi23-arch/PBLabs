@@ -35,7 +35,7 @@ function publicWithoutAssets(): Plugin {
     apply: "build",
     generateBundle() {
       for (const e of readdirSync(pub, { withFileTypes: true })) {
-        if (e.name === "assets") continue;
+        if (e.name === "assets" || e.name === "assets.zip" || /^assets\.z\d+$/.test(e.name)) continue;
         for (const f of e.isDirectory() ? walk(join(pub, e.name)) : [join(pub, e.name)]) {
           this.emitFile({ type: "asset", fileName: relative(pub, f).split("\\").join("/"), source: readFileSync(f) });
         }
@@ -108,6 +108,7 @@ export default defineConfig(({ mode }) => ({
     allowedHosts: true,
     strictPort: false,
     proxy: apiProxy,
+    watch: { ignored: ["**/public/assets/**"] },
     ...(noHmr ? { hmr: false, watch: null } : {}),
   },
   preview: {

@@ -142,7 +142,7 @@ async function prepare(map: MapId | undefined, set: MatchSet): Promise<Prepared>
   await RAPIER.init();
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x111318);
+  scene.background = new THREE.Color(0x87ceeb);
 
   const camera = new THREE.PerspectiveCamera(
     75,
@@ -460,13 +460,15 @@ export async function startGame(opts: StartGameOptions = {}): Promise<GameHandle
   const clock = new THREE.Clock();
 
   let raf = 0;
+  let lastRender = 0;
   let lastStep = performance.now();
   let lastCpu = 0;
 
   function animate() {
     raf = requestAnimationFrame(animate);
 
-    lastStep = performance.now();
+    const now = performance.now();
+    lastStep = now;
 
     const raw = clock.getDelta();
     const dt = Math.min(raw, 0.05);
@@ -485,7 +487,11 @@ export async function startGame(opts: StartGameOptions = {}): Promise<GameHandle
 
     const t2 = performance.now();
 
-    renderer.render(scene, camera);
+    const fpsCap = { battery: 30, balanced: 45, smooth: 60, high: 90, ultra: 120, unlimited: 0 }[getSettings().fpsProfile];
+    if (fpsCap === 0 || now - lastRender >= 1000 / fpsCap) {
+      renderer.render(scene, camera);
+      lastRender = now;
+    }
 
     const t3 = performance.now();
 

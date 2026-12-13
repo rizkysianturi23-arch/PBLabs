@@ -24,6 +24,7 @@
 // (static TURN), CF_TURN_KEY_ID + CF_TURN_API_TOKEN (Cloudflare Realtime TURN: short-lived credentials, see cfTurn).
 import type { WebSocket, RawData } from "ws";
 import { readSignalTicket } from "./signalTicket.ts";
+import { config } from "../config.ts";
 
 const env = (k: string, d = "") => process.env[k] ?? d;
 const list = (v: string) => v.split(",").map((x) => x.trim()).filter(Boolean);
@@ -38,6 +39,58 @@ function staticIceServers(): IceServer[] {
     out.push({ urls: turn, ...(env("TURN_USERNAME") ? { username: env("TURN_USERNAME") } : {}), ...(env("TURN_CREDENTIAL") ? { credential: env("TURN_CREDENTIAL") } : {}) });
   }
   return out;
+}
+
+
+// Turnix managed TURN credentials. The API token stays on the server.
+const TURNIX_TTL_SEC = 3600;
+let turnixCache: { at: number; servers: IceServer[] } | null = null;
+let turnixFailedAt = -Infinity;
+let turnixPending: Promise<IceServer[]> | null = null;
+
+async function fetchTurnixTurn(log: (msg: string) => void): Promise<IceServer[]> {
+  try {
+    const res = await fetch("https://turnix.io/api/v1/credentials/ice", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${config.turnixApiToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ ttl: TURNIX_TTL_SEC }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = await res.json() as {
+      iceServers?: { urls?: string | string[]; username?: string; credential?: string }[];
+    };
+    const servers = (body.iceServers ?? []).map((s): IceServer => ({
+      urls: [s.urls ?? []].flat().filter((u) => typeof u === "string" && !port53(u)),
+      ...(s.username ? { username: s.username } : {}),
+      ...(s.credential ? { credential: s.credential } : {}),
+    })).filter((s) => s.urls.length);
+    if (!servers.some((s) => s.urls.some((u) => /^turns?:/.test(u)))) {
+      throw new Error("no TURN URL in reply");
+    }
+    turnixCache = { at: Date.now(), servers };
+    log(`Turnix TURN credentials refreshed (${servers.reduce((n, s) => n + s.urls.length, 0)} URLs)`);
+    return servers;
+  } catch (e) {
+    turnixFailedAt = Date.now();
+    log(`Turnix TURN failed (${(e as Error).message}); using other ICE servers`);
+    return [];
+  }
+}
+
+function turnixTurn(log: (msg: string) => void): Promise<IceServer[]> {
+  if (!config.turnixApiToken) return Promise.resolve([]);
+  const now = Date.now();
+  if (turnixCache && now - turnixCache.at < 20 * 60_000) {
+    return Promise.resolve(turnixCache.servers);
+  }
+  if (now - turnixFailedAt < 60_000) return Promise.resolve([]);
+  return (turnixPending ??= fetchTurnixTurn(log).finally(() => {
+    turnixPending = null;
+  }));
 }
 
 // Cloudflare Realtime TURN (developers.cloudflare.com/realtime/turn/generate-credentials):
@@ -102,15 +155,30 @@ function cfTurn(log: (msg: string) => void): Promise<IceServer[]> {
 /** Call once at server start: the first join of a match does not pay for the Cloudflare call, and the credential is renewed
  * before it goes stale. No-op without CF_TURN_KEY_ID / CF_TURN_API_TOKEN. */
 export function warmTurn(log: (msg: string) => void): void {
-  if (!env("CF_TURN_KEY_ID") || !env("CF_TURN_API_TOKEN")) return;
-  void cfTurn(log);
-  setInterval(() => void cfTurn(log), 20 * 60_000).unref();
+  const hasCf = !!env("CF_TURN_KEY_ID") && !!env("CF_TURN_API_TOKEN");
+  const hasTurnix = !!config.turnixApiToken;
+  if (!hasCf && !hasTurnix) return;
+  if (hasCf) void cfTurn(log);
+  if (hasTurnix) void turnixTurn(log);
+  setInterval(() => {
+    if (hasCf) void cfTurn(log);
+    if (hasTurnix) void turnixTurn(log);
+  }, 20 * 60_000).unref();
 }
 
 /** the join never waits longer than this for TURN: without it the peer gets STUN / static ICE now (the fetch still finishes and is cached) */
 const TURN_WAIT_MS = 2500;
 async function iceServers(log: (msg: string) => void): Promise<IceServer[]> {
-  const cf = await Promise.race([cfTurn(log), new Promise<IceServer[]>((r) => setTimeout(() => r([]), TURN_WAIT_MS).unref?.())]);
+  const [cf, turnix] = await Promise.all([
+    Promise.race([
+      cfTurn(log),
+      new Promise<IceServer[]>((r) => setTimeout(() => r([]), TURN_WAIT_MS).unref?.()),
+    ]),
+    Promise.race([
+      turnixTurn(log),
+      new Promise<IceServer[]>((r) => setTimeout(() => r([]), TURN_WAIT_MS).unref?.()),
+    ]),
+  ]);
   return [...staticIceServers(), ...cf];
 }
 
@@ -127,7 +195,7 @@ const GUEST_IDLE_MS = 120000;
 const SWEEP_MS = 15000;
 
 interface Peer { ws: WebSocket; role: "host" | "guest"; slot: number; playerId: bigint; tokens: number; last: number }
-interface Room { host: Peer | null; guests: Map<number, Peer>; sids: Map<string, number>; reserved: { slot: number; until: number } | null }
+interface Room { host: Peer | null; guests: Map<number, Peer>; sids: Map<string, number>; pendingIce: Map<string, { slot: number; ice: IceServer[] }>; reserved: { slot: number; until: number } | null }
 
 const rooms = new Map<string, Room>();
 const blocked = new Map<string, number>(); // `${key}/${slot}` -> until (ms)
@@ -180,7 +248,7 @@ function join(ws: WebSocket, key: string, role: "host" | "guest", slot: number, 
   if (isBlocked(key, slot)) { ws.close(4003, "KICKED"); return; }
   if (signalGate.allow && !signalGate.allow(key, role, slot, playerId)) { ws.close(4004, "NOT_IN_MATCH"); return; }
   let room = rooms.get(key);
-  if (!room) rooms.set(key, (room = { host: null, guests: new Map(), sids: new Map(), reserved: null }));
+  if (!room) rooms.set(key, (room = { host: null, guests: new Map(), sids: new Map(), pendingIce: new Map(), reserved: null }));
   const r = room;
   const me: Peer = { ws, role, slot, playerId, tokens: BURST, last: Date.now() };
 
@@ -207,6 +275,7 @@ function join(ws: WebSocket, key: string, role: "host" | "guest", slot: number, 
     if (old) {
       old.ws.close(4001, "replaced");
       for (const [sid, s] of r.sids) if (s === slot) r.sids.delete(sid);
+      for (const [sid, v] of r.pendingIce) if (v.slot === slot) r.pendingIce.delete(sid);
     }
     r.guests.set(slot, me);
   }
@@ -238,14 +307,35 @@ function join(ws: WebSocket, key: string, role: "host" | "guest", slot: number, 
     if (role === "guest") {
       if (!r.host) { send(me, { t: "error", err: "NO_HOST", sid }); return; }
       const owner = r.sids.get(sid);
-      if (m.t === "offer") {
-        if (owner !== undefined || typeof m.sdp !== "string") { send(me, { t: "error", err: "BAD_OFFER", sid }); return; }
-        if ([...r.sids.values()].filter((s) => s === slot).length >= MAX_SIDS_PER_GUEST) { send(me, { t: "error", err: "TOO_MANY_ATTEMPTS", sid }); return; }
+      if (m.t === "prepare") {
+        if (owner !== undefined || r.pendingIce.has(sid)) {
+          send(me, { t: "error", err: "BAD_SID", sid }); return;
+        }
+        if ([...r.sids.values()].filter(v => v === slot).length +
+            [...r.pendingIce.values()].filter(v => v.slot === slot).length >= MAX_SIDS_PER_GUEST) {
+          send(me, { t: "error", err: "TOO_MANY_ATTEMPTS", sid }); return;
+        }
+        void (async () => {
+          const [cf, turnix] = await Promise.all([cfTurn(log), fetchTurnixTurn(log)]);
+          if (me.ws.readyState !== 1 || r.guests.get(slot) !== me || !r.host) return;
+          const ice = [...staticIceServers(), ...cf, ...turnix];
+          r.pendingIce.set(sid, { slot, ice });
+          setTimeout(() => {
+            if (r.pendingIce.get(sid)?.slot === slot) r.pendingIce.delete(sid);
+          }, 20000).unref();
+          send(me, { t: "ice-config", sid, ice });
+        })();
+      } else if (m.t === "offer") {
+        const prepared = r.pendingIce.get(sid);
+        if (owner !== undefined || typeof m.sdp !== "string" || !prepared || prepared.slot !== slot) {
+          send(me, { t: "error", err: "BAD_OFFER", sid }); return;
+        }
+        r.pendingIce.delete(sid);
         r.sids.set(sid, slot);
-        send(r.host, { t: "offer", sid, sdp: m.sdp, slot });
+        send(r.host, { t: "offer", sid, sdp: m.sdp, slot, ice: prepared.ice });
       } else if (owner !== slot) send(me, { t: "error", err: "BAD_SID", sid });
       else if (m.t === "ice") send(r.host, { t: "ice", sid, c: m.c });
-      else if (m.t === "bye") { r.sids.delete(sid); send(r.host, { t: "bye", sid }); }
+      else if (m.t === "bye") { r.sids.delete(sid); r.pendingIce.delete(sid); send(r.host, { t: "bye", sid }); }
       else send(me, { t: "error", err: "BAD_KIND", sid });
     } else {
       const owner = r.sids.get(sid);
@@ -266,10 +356,12 @@ function join(ws: WebSocket, key: string, role: "host" | "guest", slot: number, 
     if (role === "host" && r.host === me) {
       r.host = null;
       r.sids.clear();
+      r.pendingIce.clear();
       for (const g of r.guests.values()) send(g, { t: "host", online: false });
     } else if (role === "guest" && r.guests.get(slot) === me) {
       r.guests.delete(slot);
       for (const [sid, s] of r.sids) if (s === slot) r.sids.delete(sid);
+      for (const [sid, v] of r.pendingIce) if (v.slot === slot) r.pendingIce.delete(sid);
     }
     if (!r.host && r.guests.size === 0 && !reservedFor(r)) rooms.delete(key);
     log(`signal ${key} ${role} slot ${slot} leave`);

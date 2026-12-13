@@ -174,6 +174,7 @@ export const config = {
   reportMinRank: Number(env("PB_REPORT_MIN_RANK", "3")),
   reportTickets: Number(env("PB_REPORT_TICKETS", "3")),
   voteMinRank: Number(env("PB_VOTE_MIN_RANK", "5")),
+  turnixApiToken: env("TURNIX_API_TOKEN", ""),
 };
 
 /** DateTimeUtil.Now + "0000" as uint, local time like the C# server. */

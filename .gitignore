@@ -1,8 +1,6 @@
 node_modules/
 server/node_modules/
-package-lock.json
-server/package-lock.json
-dist/
+server/dist/
 server/dist/
 *.tsbuildinfo
 .vite/
@@ -15,3 +13,24 @@ Thumbs.db
 nul
 public/*.zip
 public/*.z[0-9][0-9]
+
+# Secrets and local configuration
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+
+# Local backups and temporary files
+.backup/
+.tmp-optimize/
+*.bak
+*.bak-*
+*.before-*
+
+# Android local build files
+android/.gradle/
+android/local.properties
+android/**/build/
+
+/dist/

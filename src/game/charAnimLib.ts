@@ -1,6 +1,15 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "meshoptimizer/meshopt_decoder.module.js";
 import type { CharAnimator, UpperClass } from "./charAnim";
+
+function meshoptLoader(): GLTFLoader {
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  return loader;
+}
+
+
 
 /*
  * 3rd-person animation library exported from the PB character AI (pb-extract-tools export-anim3pv.mjs ->
@@ -119,7 +128,7 @@ export function loadFamilyUiIdle(family: string, clipKey: string): Promise<Map<s
   const url = `/assets/chars/${family}/ui_idle/${uiFile(folder)}.glb`;
   let p = uiIdleP.get(url);
   if (!p) {
-    p = new GLTFLoader().loadAsync(url).then((g) => new Map(g.animations.map((c) => [c.name, c] as const))).catch(() => new Map<string, THREE.AnimationClip>());
+    p = meshoptLoader().loadAsync(url).then((g) => new Map(g.animations.map((c) => [c.name, c] as const))).catch(() => new Map<string, THREE.AnimationClip>());
     uiIdleP.set(url, p);
   }
   return p;
@@ -129,7 +138,7 @@ function loadBundle(skel: string, file: string): Promise<Map<string, THREE.Anima
   const key = `${skel}/${file}`;
   let p = bundleP.get(key);
   if (!p) {
-    p = new GLTFLoader()
+    p = meshoptLoader()
       .loadAsync(`${baseOf(skel)}/${file}`)
       .then((g) => new Map(g.animations.map((c) => [c.name, c] as const)))
       .catch((err) => {

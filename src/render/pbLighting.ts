@@ -5,7 +5,7 @@ import { loadCubeDds, loadDetailTexture } from "./compressedTex";
 /**
  * Point Blank / i3Engine lighting, reproduced from the original compiled DX9 shaders (Shader/DefaultSHGL and the
  * driver cache Shader/Cache.i3GL of the 2017 client, disassembled with D3DXDisassembleShader) and from the clean
- * 2017 DLLs/exe that feed their constants. Full derivation + provenance of every number: 
+ * 2017 DLLs/exe that feed their constants. Full derivation + provenance of every number:
  *
  * DX9 renders in gamma space: textures are sampled raw (no sRGB decode), the maths runs on those values and the
  * result is written raw to the back buffer. The ShaderMaterials here do exactly that: their textures are switched
@@ -43,8 +43,6 @@ export interface PbLightingJson {
   fog: PbFog[];
   worldMaterials: { diffuse: number[]; specular: number[]; shininess: number }[];
   lightVolume: { positions: number[]; tris: number[]; colors: number[] } | null;
-  /** reflection cubemap next to lighting.json (pb-extract-tools export-env-ref.mjs); absent = the map has none */
-  envRef?: string;
 }
 
 // ---- shared engine constants (one set per loaded map) --------------------------------------------------------------
@@ -53,27 +51,25 @@ const U = {
   pbAmbient: { value: new THREE.Vector3(1, 1, 1) }, // [RECRIADO] neutral until lighting.json is loaded
   pbLightDir: { value: new THREE.Vector3(0, 1, 0) },
   pbLightDiffuse: { value: new THREE.Vector4(0, 0, 0, 1) },
-  pbLightSpecular: { value: new THREE.Vector4(0, 0, 0, 1) },
+
   // Gráficos tab [RECRIADO]: one gate per effect of the chara shader (live)
   pbNormalOn: { value: getSettings().normalMap ? 1 : 0 },
-  pbSpecOn: { value: getSettings().specularMap ? 1 : 0 },
-  pbReflectOn: { value: getSettings().reflection ? 1 : 0 }, // reflection x mask + emissive
+
+
   pbRimOn: { value: getSettings().rimLight ? 1 : 0 },
-  pbIblOn: { value: getSettings().ibl ? 1 : 0 },
-  pbEnvMap: { value: null as THREE.Texture | null }, // g_texReflect: <Map>_Ref.dds cubemap of the loaded map (only with reflection / ibl)
-  pbHasEnv: { value: 0 },
-  pbEnvAvg: { value: Array.from({ length: 6 }, () => new THREE.Vector3()) }, // mean rgb of the 6 cube faces (+X -X +Y -Y +Z -Z): IBL diffuse
+
+
+
+
   pbFogMode: { value: 0 }, // 0 = off
   pbFogColor: { value: new THREE.Vector3(1, 1, 1) },
   pbFogParams: { value: new THREE.Vector3(1, 1000, 1) }, // near, far, density
 };
 
-// Materials with N/S/R/E maps still to fetch (url in userData.pbNormalUrl / pbSpecUrl / pbRefUrl / pbEmissiveUrl, set by compressedTex
-// DetailMapsExt). Cleared on material dispose.
 const detailPending = new Set<THREE.ShaderMaterial>();
 const detailAsked = new WeakMap<THREE.ShaderMaterial, Set<string>>(); // uniform names already requested per material
 
-/** Fetches only the maps an enabled effect needs (once per map; N: normalMap, S: specularMap or ibl, R/E: reflection). */
+
 function loadDetail(m: THREE.ShaderMaterial): void {
   const s = getSettings();
   let asked = detailAsked.get(m);
@@ -88,45 +84,19 @@ function loadDetail(m: THREE.ShaderMaterial): void {
     });
   };
   get(s.normalMap, m.userData.pbNormalUrl, "normalMap", "hasNormal");
-  get(s.specularMap || s.ibl, m.userData.pbSpecUrl, "specMap", "hasSpec");
-  get(s.reflection, m.userData.pbRefUrl, "refMap", "hasRef");
-  get(s.reflection, m.userData.pbEmissiveUrl, "emissiveMap", "hasEmissive");
+
+
+  get(true, m.userData.pbEmissiveUrl, "emissiveMap", "hasEmissive");
 }
 
 // Reflection cubemap of the current map (lighting.json): fetched only while Reflexo or IBL is on, once per map.
-let envUrl: string | null = null;
-let envLoaded: string | null = null;
-
-function loadEnv(): void {
-  const url = envUrl;
-  const s = getSettings();
-  if (!url || url === envLoaded || !(s.reflection || s.ibl)) return;
-  envLoaded = url;
-  void loadCubeDds(url).then((e) => {
-    if (url !== envUrl) return e?.tex.dispose(); // another map loaded meanwhile
-    U.pbEnvMap.value = e?.tex ?? null;
-    U.pbHasEnv.value = e ? 1 : 0;
-    if (e) for (let i = 0; i < 6; i++) U.pbEnvAvg.value[i].fromArray(e.avg, i * 3);
-  });
-}
-
-function clearEnv(url: string | null): void {
-  envUrl = url;
-  envLoaded = null;
-  U.pbEnvMap.value?.dispose();
-  U.pbEnvMap.value = null;
-  U.pbHasEnv.value = 0;
-  loadEnv();
-}
-
 onSettings((s) => {
   U.pbNormalOn.value = s.normalMap ? 1 : 0;
-  U.pbSpecOn.value = s.specularMap ? 1 : 0;
-  U.pbReflectOn.value = s.reflection ? 1 : 0;
+
+
   U.pbRimOn.value = s.rimLight ? 1 : 0;
-  U.pbIblOn.value = s.ibl ? 1 : 0;
+
   for (const r of detailPending) loadDetail(r);
-  loadEnv();
 });
 
 let current: PbLightingJson | null = null;
@@ -147,7 +117,6 @@ export async function loadPbLighting(url: string): Promise<PbLightingJson | null
   const map = /\/maps\/([^/]+)\/lighting\.json$/.exec(url)?.[1];
   if (map && NO_LIGHTING.has(map)) {
     setPbLighting(null);
-    clearEnv(null);
     return null;
   }
   try {
@@ -158,7 +127,6 @@ export async function loadPbLighting(url: string): Promise<PbLightingJson | null
     j = null;
   }
   setPbLighting(j);
-  clearEnv(j?.envRef ? url.replace(/lighting.json$/, j.envRef) : null);
   return j;
 }
 
@@ -171,10 +139,11 @@ export function setPbLighting(j: PbLightingJson | null): void {
   if (j.light) {
     U.pbLightDir.value.fromArray(j.light.dirToLight).normalize();
     U.pbLightDiffuse.value.fromArray(j.light.diffuse);
-    U.pbLightSpecular.value.fromArray(j.light.specular);
+
   } else {
     U.pbLightDiffuse.value.set(0, 0, 0, 1);
   }
+
   const f = j.fog.find((x) => x.index === 0);
   U.pbFogMode.value = f && f.enable ? f.mode : 0;
   if (f) {
@@ -205,7 +174,7 @@ export function configurePbRenderer(renderer: THREE.WebGLRenderer, scene: THREE.
 export function createPbFallbackLights(): THREE.Object3D {
   const g = new THREE.Group();
   g.name = "pbFallbackLights";
-  // three's Lambert BRDF divides by PI, hence intensity PI: diffuse * colour, like the PB terms D*ambient and D*light.
+  // three's Lambert BRDF divides by PI, hence intensity PI.
   const a = U.pbAmbient.value, d = U.pbLightDiffuse.value, dd = defaultDiffuse;
   g.add(new THREE.AmbientLight(new THREE.Color().setRGB(a.x, a.y, a.z, THREE.SRGBColorSpace), Math.PI));
   const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(Math.min(1, d.x * dd.x), Math.min(1, d.y * dd.y), Math.min(1, d.z * dd.z), THREE.SRGBColorSpace), Math.PI);
@@ -259,7 +228,7 @@ void main() {
   vec3 L = texture2D(luxMap, vPbUv1).rgb;
   float a = D.a * pbLightDiffuse.a;
   if (a <= alphaTest) discard;
-  vec3 c = 2.0 * D.rgb * (L * ((L + D.rgb) * 0.3 + 1.0)); // Phong_DLX_Dir_
+  vec3 c = 2.0 * D.rgb * (L * ((L + D.rgb) * 0.3 + 1.0));
   gl_FragColor = vec4(pbFog(clamp(c, 0.0, 1.0)), a);
 }`;
 
@@ -289,18 +258,8 @@ uniform sampler2D map;
 uniform float hasMap;
 uniform sampler2D normalMap;
 uniform float pbNormalOn;
-uniform float pbSpecOn;
-uniform float pbReflectOn;
 uniform float pbRimOn;
-uniform float pbIblOn;
 uniform float hasNormal;
-uniform sampler2D specMap;
-uniform float hasSpec;
-uniform sampler2D refMap;
-uniform float hasRef;
-uniform samplerCube pbEnvMap;
-uniform float pbHasEnv;
-uniform vec3 pbEnvAvg[6];
 uniform sampler2D emissiveMap;
 uniform float hasEmissive;
 uniform vec3 emissiveColor;
@@ -308,10 +267,7 @@ uniform vec3 baseColor;
 uniform vec3 pbAmbient;
 uniform vec3 pbLightDir;
 uniform vec4 pbLightDiffuse;
-uniform vec4 pbLightSpecular;
 uniform vec4 mtlDiffuse;
-uniform vec3 mtlSpecular;
-uniform float mtlShininess;
 uniform float alphaTest;
 uniform float useFog;
 varying vec2 vPbUv;
@@ -344,42 +300,12 @@ void main() {
   if (a <= alphaTest) discard;
   float nl = dot(L, N);
   float ndl = clamp(nl, 0.0, 1.0);
-  vec3 R = 2.0 * nl * N - L;
-  vec3 V = normalize(cameraPosition - vPbWorldPos);
-  float rv = clamp(dot(R, V), 0.0, 1.0);
-  // d3dPow: ps_2_x pow = exp2(y * log2(x)) with the D3D9 rule 0 * anything = 0, so pow(0, 0) = 1. GLSL pow(0, 0) is NaN:
-  // spec maps with alpha 0 (as-50_beyond_spec, coltppython_holder_spec 100 %) painted every R.V = 0 texel black.
-  vec3 spec = d3dPow(rv, mtlShininess) * pbLightSpecular.rgb * mtlSpecular; // g_vLightSpecular0
-  if (hasSpec * pbSpecOn > 0.5) {
-    vec4 S = texture2D(specMap, vPbUv);      // Phong_*S*: specMap.rgb*2 * pow(R.V, specMap.a*255)
-    spec = S.rgb * 2.0 * d3dPow(rv, S.a * 255.0);
-  }
   vec3 k = (D.rgb + ndl) * 0.3 + 1.0;
-  vec3 c = LD.rgb * (ndl * (D.rgb * k + spec)) + D.rgb * pbAmbient;   // Phong_D_Dir_
-  if (hasEmissive * pbReflectOn > 0.5) c += texture2D(emissiveMap, vPbUv).rgb * emissiveColor * 4.0; // Phong_*E*: E * g_vMtlEmissive * 4
-  if (hasRef * pbHasEnv * pbReflectOn > 0.5) {
-    // Phong_*RM*: rgb += texCUBE(g_texReflect, g_mInvView * reflect(nrm(viewPos), N)) * reflectMask.rgb (additive, unlit). Done in world space:
-    // the world coordinates are the D3D ones (cubemap +Y face = sky, measured), so no axis swap. [INFERIDO] face orientation / no x flip.
-    vec3 Rw = reflect(normalize(vPbWorldPos - cameraPosition), normalize(N));
-    c += textureCube(pbEnvMap, Rw).rgb * texture2D(refMap, vPbUv).rgb;
-  }
-  if (pbRimOn + pbIblOn > 0.5) {
-    // DX11 "máximo" (ini [DX11] RimLight / IBL): only booleans exist in the clients, the HLSL is encrypted.
-    // Everything below is [RECRIADO]; constants are conservative guesses, not exe values.
+  vec3 c = LD.rgb * (ndl * (D.rgb * k)) + D.rgb * pbAmbient;   // Phong_D_Dir_
+  if (hasEmissive > 0.5) c += texture2D(emissiveMap, vPbUv).rgb * emissiveColor * 4.0; // Phong_*E*: E * g_vMtlEmissive * 4
+  {
     vec3 Nn = normalize(N);
-    float mapLight = clamp(dot(pbAmbient + pbLightDiffuse.rgb, vec3(0.3333)), 0.0, 1.0); // dark map = no neon
-    if (pbHasEnv * pbIblOn > 0.5) {
-      // IBL diffuse: the env_ref.dds has no mips, so the CPU averaged each face (pbEnvAvg, cubeFaceAverages); blend the 6 colours by N^2
-      // per axis (sign picks +/- face, same GL face order as the reflection sample) x albedo.
-      vec3 w2 = Nn * Nn;
-      vec3 irr = w2.x * (Nn.x >= 0.0 ? pbEnvAvg[0] : pbEnvAvg[1]) + w2.y * (Nn.y >= 0.0 ? pbEnvAvg[2] : pbEnvAvg[3]) + w2.z * (Nn.z >= 0.0 ? pbEnvAvg[4] : pbEnvAvg[5]);
-      c += D.rgb * irr * 0.35;
-      // IBL specular: sharp sample along reflect(V) x existing spec map (or its mean when hasSpec off), fresnel-weighted.
-      vec3 Vi = normalize(cameraPosition - vPbWorldPos);
-      float fres = 0.04 + 0.96 * pow(1.0 - clamp(dot(Nn, Vi), 0.0, 1.0), 5.0);
-      vec3 sc = hasSpec > 0.5 ? texture2D(specMap, vPbUv).rgb : vec3(0.5);
-      c += textureCube(pbEnvMap, reflect(-Vi, Nn), 2.0).rgb * sc * (0.25 + fres) * 0.5;
-    }
+    float mapLight = clamp(dot(pbAmbient + pbLightDiffuse.rgb, vec3(0.3333)), 0.0, 1.0);
     // Rim: pow(1-N.V, 3) * color * 0.5, additive, scaled by map light (ambient + directional).
     if (pbRimOn > 0.5) {
       float rim = pow(1.0 - clamp(dot(Nn, normalize(cameraPosition - vPbWorldPos)), 0.0, 1.0), 3.0);
@@ -469,11 +395,10 @@ void main() {
   vec3 L = texture(luxArr, vec3(vPbUv1, vPbLayer.y)).rgb;
   float a = D.a * pbLightDiffuse.a;
   if (a <= alphaTest) discard;
-  vec3 c = 2.0 * D.rgb * (L * ((L + D.rgb) * 0.3 + 1.0)); // Phong_DLX_Dir_
+  vec3 c = 2.0 * D.rgb * (L * ((L + D.rgb) * 0.3 + 1.0));
   gl_FragColor = vec4(pbFog(clamp(c, 0.0, 1.0)), a);
 }`;
 
-/** World material over texture arrays (render/mapMerge.ts); `src` = a pbWorldMaterial whose state (side, alpha test...) it keeps. */
 export function pbWorldArrayMaterial(src: THREE.ShaderMaterial, mapArr: THREE.Texture, luxArr: THREE.Texture): THREE.ShaderMaterial {
   const m = new THREE.ShaderMaterial({
     vertexShader: WORLD_ARRAY_VS,
@@ -565,40 +490,25 @@ export function pbCharaMaterial(src: THREE.Material, mtl: PbMtl, fog = false): T
       hasMap: { value: map ? 1 : 0 },
       normalMap: { value: null }, // lazy: only fetched with the Gráficos toggle that needs it (loadDetail)
       hasNormal: { value: 0 },
-      specMap: { value: null },
-      hasSpec: { value: 0 },
-      refMap: { value: null }, // reflect mask (_Ref / _RefMask), lazy like normalMap
-      hasRef: { value: 0 },
       emissiveMap: { value: null }, // _Emissive, lazy
       hasEmissive: { value: 0 },
       emissiveColor: { value: new THREE.Vector3().fromArray((s.userData.pbEmissiveColor as number[] | undefined) ?? [1, 1, 1]) }, // i3MaterialAttr emissive = g_vMtlEmissive
-      pbEnvMap: U.pbEnvMap,
-      pbHasEnv: U.pbHasEnv,
       baseColor: { value: new THREE.Vector3(base.r, base.g, base.b) },
       alphaTest: { value: s.alphaTest > 0 ? s.alphaTest : -1 },
       useFog: { value: fog ? 1 : 0 },
       mtlDiffuse: mtl.diffuse,
-      mtlSpecular: mtl.specular,
-      mtlShininess: mtl.shininess,
       pbNormalOn: U.pbNormalOn,
-      pbSpecOn: U.pbSpecOn,
-      pbReflectOn: U.pbReflectOn,
       pbRimOn: U.pbRimOn,
-      pbIblOn: U.pbIblOn,
-      pbEnvAvg: U.pbEnvAvg,
       pbAmbient: U.pbAmbient,
       pbLightDir: U.pbLightDir,
       pbLightDiffuse: U.pbLightDiffuse,
-      pbLightSpecular: U.pbLightSpecular,
       pbFogMode: U.pbFogMode,
       pbFogColor: U.pbFogColor,
       pbFogParams: U.pbFogParams,
     },
   });
-  if (s.userData.pbNormalUrl || s.userData.pbSpecUrl || s.userData.pbRefUrl || s.userData.pbEmissiveUrl) {
+  if (s.userData.pbNormalUrl || s.userData.pbEmissiveUrl) {
     m.userData.pbNormalUrl = s.userData.pbNormalUrl;
-    m.userData.pbSpecUrl = s.userData.pbSpecUrl;
-    m.userData.pbRefUrl = s.userData.pbRefUrl;
     m.userData.pbEmissiveUrl = s.userData.pbEmissiveUrl;
     detailPending.add(m);
     m.addEventListener("dispose", () => detailPending.delete(m));

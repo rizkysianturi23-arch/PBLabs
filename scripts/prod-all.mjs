@@ -120,7 +120,7 @@ function startService(svc) {
   const child = spawn(svc.cmd, svc.args, {
     cwd: svc.cwd,
     env: svc.env,
-    stdio: ['ignore', 'ignore', 'ignore'],
+    stdio: 'inherit',
   });
 
   return child;

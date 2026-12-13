@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { getSettings } from "../gameplay/settings.ts";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "meshoptimizer/meshopt_decoder.module.js";
 import {
   fxUrl, weaponFx, weaponFxInfo, type BulletSmoke, type FxChannel, type FxEffect, type FxParticle, type FxTable,
 } from "./sights";
@@ -711,7 +712,7 @@ const shellName = (i3s: string | undefined): string | undefined => i3s?.split(/[
 function loadShellMesh(name: string): Promise<THREE.Object3D | null> {
   let p = shellLoads.get(name);
   if (!p) {
-    p = new GLTFLoader().loadAsync(`/assets/weapons/fx/mesh/${name}.glb`).then((gltf) => { shellMeshes.set(name, gltf.scene); return gltf.scene; }, () => null);
+    p = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`/assets/weapons/fx/mesh/${name}.glb`).then((gltf) => { shellMeshes.set(name, gltf.scene); return gltf.scene; }, () => null);
     shellLoads.set(name, p);
   }
   return p;

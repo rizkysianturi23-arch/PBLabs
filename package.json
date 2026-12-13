@@ -6,8 +6,8 @@
   "description": "-",
   "type": "module",
   "scripts": {
-    "start": "node scripts/prod-all.mjs",
-    "start:build": "node scripts/prod-all.mjs --build",
+    "start": "node scripts/start-one.mjs",
+    "start:build": "node scripts/start-one.mjs --build",
     "start:web": "node scripts/serve-prod.mjs",
     "start:status": "node scripts/prod-all.mjs --status",
     "dev": "node scripts/dev-single.mjs",
@@ -26,15 +26,25 @@
     "clean:all": "node -e \"const fs=require('fs');for(const p of ['node_modules','package-lock.json','server/node_modules','server/package-lock.json']){fs.rmSync(p,{recursive:true,force:true});console.log('removed: '+p)}\""
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
     "@dimforge/rapier3d-compat": "^0.14.0",
+    "@img/sharp-wasm32": "^0.35.6",
+    "sharp": "^0.35.6",
     "three": "^0.169.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
+    "@gltf-transform/cli": "^4.5.1",
     "@types/node": "^22.20.4",
     "@types/three": "^0.169.0",
     "ffmpeg-static": "^5.3.0",
     "node-datachannel": "^0.33.4",
     "typescript": "^5.6.3",
     "vite": "^5.4.8"
+  },
+  "allowScripts": {
+    "esbuild@0.21.5": true,
+    "ffmpeg-static@5.3.0": true
   }
 }

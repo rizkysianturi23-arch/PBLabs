@@ -13,6 +13,7 @@
 // - Light: Stage.pef [Stage/Lobby] (_InitLight 0x509370) as the PB lighting of the character shader (lighting.json).
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "meshoptimizer/meshopt_decoder.module.js";
 import { jsonOnce } from "../../jsonOnce.ts";
 import { loadPbLighting, pbLighting, pbWorldMaterial } from "../../render/pbLighting.ts";
 import type { PreviewStage } from "../screens/preview3d.ts";
@@ -59,7 +60,7 @@ export class CrossShowroom implements PreviewStage {
   private async load(): Promise<void> {
     const [j, gltf] = await Promise.all([
       jsonOnce<CamerasJson>(`${BASE}/cameras.json`),
-      new GLTFLoader().loadAsync(`${BASE}/showroom.glb`),
+      new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${BASE}/showroom.glb`),
     ]);
     const m = new THREE.Matrix4(), s = new THREE.Vector3();
     this.cams = j.cameras.map((c) => ({

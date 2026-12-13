@@ -10,6 +10,7 @@ import type { HandoffFrame, HandoffIn } from "./handoff.ts";
 export interface OfferIn {
   sid: string;
   sdp: string;
+  ice: RTCIceServer[];
   /** the slot the guest signaled as (the host checks it against the room and binds the link to it) */
   slot: number;
 }
@@ -32,6 +33,7 @@ export interface GuestSignaling {
   onAnswer: ((sid: string, sdp: string) => void) | null;
   onCandidate: ((sid: string, c: RTCIceCandidateInit) => void) | null;
   onBye: ((sid: string) => void) | null;
+  prepareIce(sid: string): Promise<RTCIceServer[]>;
   offer(sid: string, sdp: string): void;
   candidate(sid: string, c: RTCIceCandidateInit): void;
   bye(sid: string): void;
@@ -49,7 +51,9 @@ export const signalRoomKey = (uniqueRoomId: number, roomSeed: number) => `${(uni
 type SignalMsg =
   | { t: "ready"; role: "host" | "guest"; ice: RTCIceServer[]; hostOnline: boolean }
   | { t: "host"; online: boolean }
-  | { t: "offer"; sid: string; sdp: string; slot: number }
+  | { t: "offer"; sid: string; sdp: string; slot: number; ice: RTCIceServer[] }
+  | { t: "prepare"; sid: string }
+  | { t: "ice-config"; sid: string; ice: RTCIceServer[] }
   | { t: "answer"; sid: string; sdp: string }
   | { t: "ice"; sid: string; c: RTCIceCandidateInit }
   | { t: "bye"; sid: string }
@@ -109,7 +113,12 @@ export class WebSignaling implements HostSignaling, GuestSignaling {
         resolveReady?.(m.ice ?? []);
         break;
       case "host": this.setHost(m.online); break;
-      case "offer": if (this.onOffer) this.onOffer({ sid: m.sid, sdp: m.sdp, slot: m.slot }); else later(); break;
+      case "offer": if (this.onOffer) this.onOffer({ sid: m.sid, sdp: m.sdp, slot: m.slot, ice: m.ice ?? [] }); else later(); break;
+      case "ice-config": {
+        const w = this.iceWaiters.get(m.sid);
+        if (w) { this.iceWaiters.delete(m.sid); w.resolve(m.ice ?? []); }
+        break;
+      }
       case "answer": if (this.onAnswer) this.onAnswer(m.sid, m.sdp); else later(); break;
       case "ice": if (!m.c || typeof m.c.candidate !== "string") break; if (this.onCandidate) this.onCandidate(m.sid, m.c); else later(); break;
       case "bye": if (this.onBye) this.onBye(m.sid); else later(); break;
@@ -138,6 +147,20 @@ export class WebSignaling implements HostSignaling, GuestSignaling {
     const s = JSON.stringify(m);
     if (this.ws.readyState === WebSocket.OPEN && this.authed) this.ws.send(s);
     else if (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN) this.queue.push(s);
+  }
+  private iceWaiters = new Map<string, { resolve: (ice: RTCIceServer[]) => void; reject: (e: Error) => void }>();
+  prepareIce(sid: string): Promise<RTCIceServer[]> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.iceWaiters.delete(sid);
+        reject(new Error("p2p: ICE credential request timeout"));
+      }, 8000);
+      this.iceWaiters.set(sid, {
+        resolve: (ice) => { clearTimeout(timer); resolve(ice); },
+        reject: (e) => { clearTimeout(timer); reject(e); }
+      });
+      this.send({ t: "prepare", sid });
+    });
   }
   offer(sid: string, sdp: string): void { this.send({ t: "offer", sid, sdp }); }
   answer(sid: string, sdp: string): void { this.send({ t: "answer", sid, sdp }); }

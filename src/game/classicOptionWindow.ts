@@ -12,7 +12,7 @@ import { I3Gui, cloneNode as clone, findNode as find, relayout, renameTree, type
 import { loadStrings, tOr } from "../lobby/ui/i18n.ts";
 import { jsonOnce } from "../jsonOnce.ts";
 import { CROSSHAIR, CROSSHAIR_COLORS, type CrosshairType, crosshairShape } from "./pbHud/layout.ts";
-import { DEFAULT_SETTINGS, type GameSettings, crosshairIndex, setCrosshairIndex, crosshairType, setCrosshairType, RENDER_SCALES, type RenderScale, LOBBY_UIS, type LobbyUi, LOBBY_UI_AT_LOAD, getSettings, MOUSE_SENS_MAX, MOUSE_SENS_MIN, MOUSE_SENS_STEP, saveSettings } from "../gameplay/settings.ts";
+import { DEFAULT_SETTINGS, type GameSettings, crosshairIndex, setCrosshairIndex, crosshairType, setCrosshairType, RENDER_SCALES, type RenderScale, LOBBY_UIS, type LobbyUi, GRAPHICS_PROFILES, type GraphicsProfile, FPS_PROFILES, type FpsProfile, LOBBY_UI_AT_LOAD, getSettings, MOUSE_SENS_MAX, MOUSE_SENS_MIN, MOUSE_SENS_STEP, saveSettings } from "../gameplay/settings.ts";
 import { PB_FPS_CAMERA } from "../gameplay/pbConfig.ts";
 import { isFullscreen, toggleFullscreen } from "../ui/fullscreen.ts";
 import { playUiClick, playUiSound, UI_CLICK_OK, UI_CLICK_CANCEL } from "../ui/uiClick.ts";
@@ -79,10 +79,7 @@ const TEXT: Record<string, [key: string, fallback: string]> = {
   opVideoResolutionKey: ["", "Render scale"], // [RECRIADO] the client's own combo control, repurposed
   opGfx: ["", "Graphics"], // [RECRIADO] tab; rows = names of the official DX11 launcher
   opGfxNormalKey: ["", "Normal Mapping"], 
-  opGfxSpecKey: ["", "Specular"], 
-  opGfxReflectKey: ["", "Reflection"], 
   opGfxRimKey: ["", "Rim Light"],
-  opGfxIblKey: ["", "Image Based Light"], 
   opGfxAnisoKey: ["", "Anisotropic filtering (Tri-linear)"],
   opGfxPhysicsKey: ["STR_POPUP_PHYSICS_EFFECT", "Physics effects"], // the exe's own row (opCapacityPhysX), moved to Gráficos
   opInterfaceEffectKey: ["STR_POPUP_DISPLAY_EFFECT", "Text effect"],
@@ -133,10 +130,7 @@ const CHECKS: CheckDef[] = [
   { box: "opGfxDynRes", get: (s) => s.dynamicRes, set: (s, v) => (s.dynamicRes = v) },
   { box: "opGfxAntialias", get: (s) => s.antialias, set: (s, v) => (s.antialias = v) },
   { box: "opGfxNormal", get: (s) => s.normalMap, set: (s, v) => (s.normalMap = v) },
-  { box: "opGfxSpec", get: (s) => s.specularMap, set: (s, v) => (s.specularMap = v) },
-  { box: "opGfxReflect", get: (s) => s.reflection, set: (s, v) => (s.reflection = v) },
   { box: "opGfxRim", get: (s) => s.rimLight, set: (s, v) => (s.rimLight = v) },
-  { box: "opGfxIbl", get: (s) => s.ibl, set: (s, v) => (s.ibl = v) },
   { box: "opGfxAniso", get: (s) => s.anisotropic, set: (s, v) => (s.anisotropic = v) },
   { box: "opGfxPhysics", get: (s) => s.ragdoll, set: (s, v) => (s.ragdoll = v) },
   { box: "opControlReverse", get: (s) => s.invertMouse, set: (s, v) => (s.invertMouse = v) },
@@ -156,6 +150,12 @@ const COLOR_ROW = { y: 226, swatchY: 246, size: 16, gap: 3, x: 14 };
 
 /** Vídeo > render scale combo labels [RECRIADO] (supersampling is NOT ORIGINAL) */
 const SCALE_LABEL: Record<RenderScale, string> = { "70": "70%", "100": "100%", native: "Nativa", "150": "150%", "200": "200%" };
+const GRAPHICS_PROFILE_LABEL: Record<GraphicsProfile, string> = {
+  battery: "Battery Saver", low: "Low", medium: "Medium", high: "High", ultra: "Ultra",
+};
+const FPS_PROFILE_LABEL: Record<FpsProfile, string> = {
+  battery: "Battery Saver", balanced: "Balanced", smooth: "Smooth", high: "High", ultra: "Ultra", unlimited: "Unlimited",
+};
 const POPUP_ROW_H = 17;
 /** Interface > lobby combo labels [RECRIADO] */
 const LOBBY_LABEL: Record<LobbyUi, string> = { cross: "Cross" };
@@ -191,23 +191,29 @@ function withLowTexRow(root: GNode): void {
 }
 
 /** [RECRIADO] Gráficos tab: the Controle tab button + a section shell with one checkbox row (copy of the window mode row) per effect */
-const GFX_ROWS = ["opGfxNormal", "opGfxSpec", "opGfxReflect", "opGfxRim", "opGfxIbl", "opGfxAniso", "opGfxDynRes", "opGfxAntialias", "opGfxPhysics"];
-const GFX_Y0 = 60, GFX_STEP = 35; // 9 rows must fit the 385 px frame (last at y 340, as before)
+const GFX_ROWS = ["opGfxNormal", "opGfxRim", "opGfxAniso", "opGfxDynRes", "opGfxAntialias", "opGfxPhysics"];
+const GFX_Y0 = 150, GFX_STEP = 35;
 
 function withGraphicsTab(root: GNode): void {
-  const frame = find(root, "opFrame"), vsect = find(root, "opVideoSect"), mode = vsect && find(vsect, "opVideoWindowMode"), ctl = find(root, "opControl");
-  if (!frame?.children || !vsect || !mode || !ctl) return;
+  const frame = find(root, "opFrame"), vsect = find(root, "opVideoSect"), mode = vsect && find(vsect, "opVideoWindowMode"), combo = vsect && find(vsect, "opVideoResolution"), ctl = find(root, "opControl");
+  if (!frame?.children || !vsect || !mode || !combo || !ctl) return;
   const tab = clone(ctl);
   renameTree(tab, "opControl", "opGfx");
   root.children?.push(tab);
   const sect = clone(vsect);
   renameTree(sect, "opVideo", "opGfx");
-  sect.children = GFX_ROWS.map((name, i) => {
+  const profile = clone(combo);
+  renameTree(profile, "opVideoResolution", "opGfxProfile");
+  profile.y = 60;
+  const fps = clone(combo);
+  renameTree(fps, "opVideoResolution", "opGfxFps");
+  fps.y = 105;
+  sect.children = [profile, fps, ...GFX_ROWS.map((name, i) => {
     const row = clone(mode);
     renameTree(row, "opVideoWindowMode", name);
     row.y = GFX_Y0 + i * GFX_STEP;
     return row;
-  });
+  })];
   frame.children.push(sect);
 }
 
@@ -341,6 +347,18 @@ export class ClassicOptionWindow {
     // window mode: checked = windowed, toggles the browser's full screen
     this.wireWindowMode();
     this.wireCombo("opVideoResolution", RENDER_SCALES, SCALE_LABEL, (s) => s.renderScale, (s, v) => (s.renderScale = v));
+    this.wireCombo("opGfxProfile", GRAPHICS_PROFILES, GRAPHICS_PROFILE_LABEL, (s) => s.graphicsProfile, (s, v) => {
+      s.graphicsProfile = v;
+      const preset = {
+        battery: { lowTextures: true, renderScale: "70", dynamicRes: true, antialias: false, normalMap: false, rimLight: false, anisotropic: false },
+        low:     { lowTextures: true, renderScale: "70", dynamicRes: true, antialias: false, normalMap: false, rimLight: false, anisotropic: false },
+        medium:  { lowTextures: false, renderScale: "100", dynamicRes: true, antialias: false, normalMap: true, rimLight: false, anisotropic: true },
+        high:    { lowTextures: false, renderScale: "100", dynamicRes: true, antialias: true, normalMap: true, rimLight: true, anisotropic: true },
+        ultra:   { lowTextures: false, renderScale: "native", dynamicRes: true, antialias: true, normalMap: true, rimLight: true, anisotropic: true },
+      }[v];
+      Object.assign(s, preset);
+    });
+    this.wireCombo("opGfxFps", FPS_PROFILES, FPS_PROFILE_LABEL, (s) => s.fpsProfile, (s, v) => (s.fpsProfile = v));
     this.wireCombo("opInterfaceRadar", LOBBY_UIS, LOBBY_LABEL, (s) => s.lobbyUi, (s, v) => (s.lobbyUi = v));
     this.wireLobbyNote();
     for (const v of VOLUMES) this.wireVolume(v);
